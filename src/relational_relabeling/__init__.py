@@ -28,7 +28,7 @@ from .core import Experiment, render_experiment
 from .draws import choose_labels, class_bijection, keyed_shuffle, relabel_mapping
 from .errors import ArtifactError, BundleError, RelabelError
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 #: Public names imported on first access: ``name -> submodule``.
 _LAZY = {

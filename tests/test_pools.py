@@ -480,7 +480,11 @@ class Package(unittest.TestCase):
     def test_lazy_root_exports(self):
         self.assertIs(rr.build_wordnet_pool, P.build_wordnet_pool)
         self.assertIs(rr.LabelPool, P.LabelPool)
-        self.assertEqual(rr.__version__, "0.2.0")
+
+    def test_project_version(self):
+        project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        metadata = project.read_text(encoding="utf-8")
+        self.assertRegex(metadata, rf'(?m)^version = "{re.escape(rr.__version__)}"$')
 
     def test_import_stays_light(self):
         code = ("import sys, relational_relabeling as rr, relational_relabeling.pools; "

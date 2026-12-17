@@ -33,7 +33,7 @@ exp.relabel(seed=7).save("continents-seed7")
 ```
 
 The new directory contains training and evaluation records plus checksums.
-See [replay and export](docs/replay.md) or [fine-tune a model](docs/finetune.md).
+See [replay and export](docs/replay.md) for the file format.
 
 ## Build labels from WordNet
 
@@ -53,6 +53,13 @@ WordNet 3.0 gives 1,422 candidate names here. The paper's [additional filters](d
 leave 179. Pass `pool.labels` to [build a new experiment](docs/custom.md) and
 use [WordNet pruning](docs/custom.md#neighbor-pruning) to exclude labels too close
 to its subjects or answers.
+
+## Fine-tune a model
+
+The [reference trainer](docs/finetune.md) defaults to **Wise Fluent**. It teaches
+the whole label and uses a frozen copy of the model to preserve its predictions
+after the label and on ordinary text. Supply text passages with `--passages`.
+For the paper's first-token objective, use `--recipe plain`.
 
 ## Citation
 
