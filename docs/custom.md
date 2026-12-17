@@ -234,16 +234,21 @@ as `main` is refused). Both are recorded in the metadata and in
 ## Named settings
 
 `setting="paper"` fills every argument you leave at its default with the main
-experiment's values: five demonstrations, `min_support=5`, the
+experiment's rules: five demonstrations, `min_support=5`, the
 heldout-mushroom-v2 counts, admission at 5 classes and 25 fine-tuning
-subjects, a class cap of 78, WordNet pruning P4, category word `animal`,
-`role_seed=0`. The paper ran repeats 0, 1 and 2. `setting="default"` is the
-toolkit default. `generation.SETTINGS[name].exact` and `.differs` list what a
-setting reproduces.
+subjects, a class cap of 179, WordNet pruning P4, category word `animal`,
+`role_seed=0`. These are the values every split manifest of the published
+experiments records; no published relation had more classes than the cap. The
+paper ran repeats 0, 1 and 2. Without `setting`, the toolkit defaults apply
+(literal pruning, no class cap, no admission minimum), and nothing needs
+`nltk`. `generation.SETTINGS[name].exact` and `.differs` list what a setting
+reproduces.
 
-`setting="paper"` is still fresh generation. It applies the paper's rules to
-your rows, but without the published roles and pruning lists it does not
-reproduce a published experiment; for that, use a frozen rebuild (below).
+`setting="paper"` is still fresh generation. It applies the paper's rules
+with this toolkit's own draws, so the split it makes is a new split under
+those rules. It is not the published split and does not replicate it, even on
+a published relation's rows. To reproduce a published experiment, use a
+frozen rebuild (below).
 
 Reproduced exactly, for the same tokenizer and revision:
 
@@ -251,7 +256,8 @@ Reproduced exactly, for the same tokenizer and revision:
 - the label subset and the class-to-label bijection: same hash keys, same
   token-id class order. This holds when the answer classes and the pruned pool
   are the same;
-- the held-out count per class;
+- the held-out count `h_c` for a class of a given size (which subjects are
+  drawn differs, see below);
 - the records, when the published roles are given.
 
 Different from the archive:

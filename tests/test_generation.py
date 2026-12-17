@@ -418,9 +418,23 @@ class InterfaceTest(unittest.TestCase):
         self.assertIn("min_rows", str(cm.exception))
         exp = build(setting="paper", exclusions=None)
         self.assertEqual(exp.metadata["generation"]["setting"]["name"], "paper")
-        self.assertEqual(exp.metadata["generation"]["split"]["rule"]["max_classes"], 78)
+        # The thresholds every published split manifest records.
+        self.assertEqual(exp.metadata["generation"]["split"]["rule"], {
+            "n_demonstrations": 5, "min_support": 5, "holdout_divisor": 5,
+            "holdout_cap": 10, "holdout_min_train": 4, "max_classes": 179,
+            "min_classes": 5, "min_rows": 25})
+        self.assertIn("class cap 179", gen.SETTINGS["paper"].description)
         with self.assertRaises(GenerationError):
             build(setting="nope")
+
+    def test_default_setting_stays_light(self):
+        # No setting: literal pruning, no class cap, nothing that needs nltk.
+        exp = build()
+        g = exp.metadata["generation"]
+        self.assertIsNone(g["setting"])
+        self.assertEqual(g["labels"]["exclusions"]["rule"]["id"], "literal")
+        self.assertIsNone(g["split"]["rule"]["max_classes"])
+        self.assertEqual(gen.SETTINGS["default"].exclusions, "literal")
 
     def test_import_is_light(self):
         code = ("import sys, relational_relabeling as rr; rr.Relation; "

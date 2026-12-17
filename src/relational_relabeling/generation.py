@@ -79,7 +79,7 @@ __all__ = [
 
 GENERATOR = "relational_relabeling.generation"
 #: Bump on any change to what `build_experiment` produces for fixed inputs.
-GENERATOR_VERSION = "1.0.0"
+GENERATOR_VERSION = "1.1.0"
 
 #: The three subject roles, in the spelling of the public release.
 ROLES = ("fine-tuning", "held-out", "demonstration")
@@ -333,10 +333,12 @@ class SplitRule:
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
-#: The archive's admission thresholds and held-out counts (`docs/custom.md`
-#: lists what this does and does not reproduce).
+#: The archive's admission thresholds, class cap and held-out counts, as
+#: recorded in every split manifest of the published experiments (the cap of
+#: 179 never bound there).  These are the rules, not the archive's draws:
+#: `docs/custom.md` lists what this does and does not reproduce.
 PAPER_SPLIT = SplitRule(n_demonstrations=5, min_support=5, holdout_divisor=5,
-                        holdout_cap=10, holdout_min_train=4, max_classes=78,
+                        holdout_cap=10, holdout_min_train=4, max_classes=179,
                         min_classes=5, min_rows=25)
 
 
@@ -384,10 +386,11 @@ SETTINGS: dict[str, Setting] = {
     ),
     "paper": Setting(
         name="paper",
-        description="The main experiment's rules: animal label set wording, "
-                    "WordNet neighbor pruning P4, five demonstrations, "
-                    "heldout-mushroom-v2 counts, admission at 5 classes and "
-                    "25 fine-tuning subjects, class cap 78, repeats 0-2.",
+        description="The main experiment's rules (not its draws): animal label "
+                    "set wording, WordNet neighbor pruning P4, five "
+                    "demonstrations, heldout-mushroom-v2 counts, admission at 5 "
+                    "classes and 25 fine-tuning subjects, class cap 179, "
+                    "repeats 0-2.",
         split=PAPER_SPLIT, exclusions="wordnet", role_seed=0, repeats=(0, 1, 2),
         category_word="animal",
         exact=(
@@ -399,8 +402,9 @@ SETTINGS: dict[str, Setting] = {
             "records: given roles reproduce the published records",
         ),
         differs=(
-            "automatic roles: keyed sha256 draws, not the archive's NumPy streams; "
-            "pass the published roles to reproduce a published split",
+            "automatic roles: keyed sha256 draws, not the archive's NumPy streams, "
+            "so a fresh split is a new split, not the published one; pass the "
+            "published roles to reproduce a published split",
             "no fold-feasibility repair (the archive could return held-out "
             "subjects to fine-tuning so its probe folds fit)",
             "class cap: keyed draw, not the archive's NumPy permutation",
