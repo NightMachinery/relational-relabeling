@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+TASKS.org
+
+# Local data and outputs from the examples
+/active-inert-facts/
+/continents-seed7/
+/continents-train/
+/continents-train-results.json
+/river_sea-bundle/
+/river_sea-py-bundle/

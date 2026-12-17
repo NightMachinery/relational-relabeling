@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "relational-relabeling"
+version = "0.1.0"
+description = "Build, replay and export relabeled-relation fine-tuning experiments"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# Replay and export need only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# Generating new experiments reads a tokenizer and, optionally, WordNet.
+generation = ["transformers>=4.40", "nltk>=3.8"]
+# The optional reference fine-tuning example (examples/finetune_reference.py).
+train = ["torch>=2.1", "transformers>=4.56"]
+test = ["pytest>=7"]
+
+[project.scripts]
+relabel = "relational_relabeling.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
