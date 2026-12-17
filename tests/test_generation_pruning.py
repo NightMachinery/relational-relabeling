@@ -1,7 +1,17 @@
-"""Neighbor pruning, against a tiny fake WordNet (no nltk needed)."""
+"""Neighbor pruning, against a tiny fake WordNet (no nltk needed).
+
+`ReleaseListsTest` also regenerates every published neighbor-pruning list with
+the real WordNet 3.0; it is opt-in (needs nltk, its corpus and the release):
+
+    RELABEL_ARTIFACTS=/path/to/artifacts_v1 RELABEL_WORDNET=1 \\
+    python -m pytest tests/test_generation_pruning.py
+"""
 
 from __future__ import annotations
 
+import importlib.util
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -152,6 +162,164 @@ class OtherRulesTest(unittest.TestCase):
             bad.write_text("relation_id\tlabel\n", encoding="utf-8")
             with self.assertRaises(PruningError):
                 pruning.release_exclusions(bad, "rel_a")
+
+
+def row(subject, answer, role, pretrained=None):
+    return {"subject": subject, "pretrained_answer": pretrained or answer,
+            "answer": answer, "role": role}
+
+
+#: Two models' rows of one relation.  "mammal" is the answer of a demonstration
+#: only, so it is no string; "hound", a demonstration subject, is one.
+MODEL_A = [row("puppy", "city", "fine-tuning"), row("hound", "mammal", "demonstration"),
+           row("Rome X", "Avalon", "held-out", pretrained="Avalonia")]
+MODEL_B = [row("Paris", "city", "held-out"), row("Lyon X", "Avalon", "fine-tuning")]
+
+
+class RelationStringsTest(unittest.TestCase):
+    def test_protocol(self):
+        self.assertEqual(pruning.relation_strings([MODEL_A, MODEL_B]),
+                         ["Avalon", "Lyon X", "Paris", "Rome X", "city", "hound", "puppy"])
+
+    def test_group_shapes(self):
+        expect = pruning.relation_strings([MODEL_A, MODEL_B])
+        self.assertEqual(pruning.relation_strings({"a": MODEL_A, "b": MODEL_B}), expect)
+
+        class WithSubjects:
+            subjects = MODEL_B
+        self.assertEqual(pruning.relation_strings([MODEL_A, WithSubjects()]), expect)
+        # Relation rows spell the effective answer `effective_answer`.
+        relation_rows = [{"subject": r["subject"], "answer": r["pretrained_answer"],
+                          "effective_answer": r["answer"], "role": r["role"]} for r in MODEL_A]
+        self.assertEqual(pruning.relation_strings([relation_rows, MODEL_B]), expect)
+
+    def test_answer_seen_outside_demonstrations_counts(self):
+        other = [row("Oslo X", "mammal", "fine-tuning")]
+        self.assertIn("mammal", pruning.relation_strings([MODEL_A, other]))
+
+    def test_refusals(self):
+        bad = [
+            [],                                            # no groups
+            MODEL_A,                                       # one model's rows, not wrapped
+            [[]],                                          # an empty group
+            [[{"subject": "x", "answer": "y", "role": "fine-tuning"}]],  # pretrained only
+            [[row("x", "y", "train")]],                    # unknown role
+            [[row("x", "", "fine-tuning")]],               # blank answer
+            "rows",
+        ]
+        for groups in bad:
+            with self.subTest(groups=groups), self.assertRaises(PruningError):
+                pruning.relation_strings(groups)
+
+
+class SharedRuleTest(unittest.TestCase):
+    LABELS = ["dog", "animal", "place", "canine", "otter"]
+
+    def test_shared_list(self):
+        ex = pruning.shared_wordnet_exclusions(self.LABELS, [MODEL_A, MODEL_B],
+                                               wordnet=FakeWordNet())
+        self.assertEqual(dict(ex.excluded), {
+            "dog": {"d": 0, "string": "hound", "kind": "same_sense"},
+            # three steps above "hound"; one above "mammal" had a demo-only
+            # answer counted
+            "animal": {"d": 3, "string": "hound", "kind": "label_is_hypernym"},
+            "canine": {"d": 1, "string": "hound", "kind": "label_is_hypernym"},
+            "place": {"d": 1, "string": "city", "kind": "label_is_hypernym"},
+        })
+        self.assertEqual(ex.rule["id"], "P4")
+        self.assertEqual((ex.rule["n_groups"], ex.rule["n_strings"]), (2, 7))
+        self.assertEqual(ex.rule["strings"], pruning.STRING_PROTOCOL)
+
+    def test_equals_the_plain_rule_on_the_same_strings(self):
+        strs = pruning.relation_strings([MODEL_A, MODEL_B])
+        plain = pruning.wordnet_exclusions(self.LABELS, strs, wordnet=FakeWordNet())
+        shared = pruning.shared_wordnet_exclusions(self.LABELS, [MODEL_A, MODEL_B],
+                                                   wordnet=FakeWordNet())
+        self.assertEqual(dict(plain.excluded), dict(shared.excluded))
+        self.assertEqual(plain.rule["strings_sha256"], shared.rule["strings_sha256"])
+
+    def test_one_model_matches_build_experiment_wordnet(self):
+        # build_experiment(exclusions="wordnet") applies the same protocol to
+        # the one model it builds; fed back, the shared rule gives its list.
+        from test_generation import TOK, relation, build
+
+        rows = [{"subject": s, "answer": a, "role": r} for s, a, r in [
+            ("puppy", "city", "fine-tuning"), ("Paris", "city", "held-out"),
+            ("Lyon X", "Avalon", "fine-tuning"), ("Rome X", "Avalon", "held-out"),
+            ("hound", "mammal", "demonstration")]]
+        labels = self.LABELS + ["heron", "bison"]
+        exp = build(relation(rows), labels=labels, exclusions="wordnet",
+                    wordnet=FakeWordNet(), tokenizer=TOK)
+        why = exp.metadata["generation"]["labels"]["exclusions"]["why"]
+        shared = pruning.shared_wordnet_exclusions(labels, [exp], wordnet=FakeWordNet())
+        self.assertEqual({k: dict(v) for k, v in shared.excluded.items()}, why)
+        again = build(relation(rows), labels=labels, exclusions=shared, tokenizer=TOK)
+        self.assertEqual(again.label_mapping, exp.label_mapping)
+        # Pruning acts after the split: a drawn split is the same either way.
+        plain, pruned = build(exclusions=None), build(exclusions=["heron", "bison"])
+        self.assertEqual(plain.subjects, pruned.subjects)
+        self.assertNotEqual(plain.label_mapping, pruned.label_mapping)
+
+
+_EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "rebuild_exclusions.py"
+
+
+def _load_example():
+    spec = importlib.util.spec_from_file_location("rebuild_exclusions", _EXAMPLE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _write_tsv(path: Path, header, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join("\t".join(r) + "\n" for r in [header, *rows]), encoding="utf-8")
+
+
+class RebuildExampleTest(unittest.TestCase):
+    """examples/rebuild_exclusions.py on a fake release and the fake WordNet."""
+
+    def test_fake_release(self):
+        mod = _load_example()
+        head = ["subject", "pretrained_answer", "answer", "role"]
+        prune_head = ["relation_id", "relation", "label", "matched_string",
+                      "hypernym_steps", "kind"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for model, rows in (("org__a", MODEL_A), ("org__b", MODEL_B)):
+                _write_tsv(root / "relations" / model / "toy_rel.tsv", head,
+                           [[r[k] for k in head] for r in rows])
+            (root / "label-sets" / "labels").mkdir(parents=True)
+            (root / "label-sets" / "labels" / "animal.txt").write_text(
+                "\n".join(SharedRuleTest.LABELS) + "\n", encoding="utf-8")
+            published = [["toy_rel", "x", "animal", "hound", "3", "label_is_hypernym"],
+                         ["toy_rel", "x", "canine", "hound", "1", "label_is_hypernym"],
+                         ["toy_rel", "x", "dog", "hound", "0", "same_sense"],
+                         ["toy_rel", "x", "place", "city", "1", "label_is_hypernym"]]
+            prune = root / "label-sets" / "neighbor-pruning" / "animal.tsv"
+            _write_tsv(prune, prune_head, published)
+            res = mod.compare_release(root, wordnet=FakeWordNet())
+            self.assertEqual(res["diffs"], [])
+            self.assertEqual(res["per_label_set"]["animal"],
+                             {"relations": 1, "matched": 1, "published_rows": 4})
+            # A wrong reason is a difference, not a match.
+            published[0][4] = "1"
+            _write_tsv(prune, prune_head, published)
+            res = mod.compare_release(root, wordnet=FakeWordNet())
+            self.assertEqual(list(res["diffs"][0]["reason"]), ["animal"])
+
+
+@unittest.skipUnless(os.environ.get("RELABEL_ARTIFACTS") and os.environ.get("RELABEL_WORDNET"),
+                     "set RELABEL_ARTIFACTS and RELABEL_WORDNET=1 (needs nltk and WordNet 3.0)")
+class ReleaseListsTest(unittest.TestCase):
+    """Every published neighbor-pruning list, regenerated from the release's rows."""
+
+    def test_release_lists_regenerate(self):
+        res = _load_example().compare_release(os.environ["RELABEL_ARTIFACTS"])
+        for ls, c in res["per_label_set"].items():
+            print(f"\n{ls}: {c['matched']}/{c['relations']} match, {c['published_rows']} rows",
+                  end="", file=sys.stderr)
+        self.assertEqual(res["diffs"], [])
 
 
 if __name__ == "__main__":

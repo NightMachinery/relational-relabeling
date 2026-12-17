@@ -408,9 +408,10 @@ SETTINGS: dict[str, Setting] = {
             "no fold-feasibility repair (the archive could return held-out "
             "subjects to fine-tuning so its probe folds fit)",
             "class cap: keyed draw, not the archive's NumPy permutation",
-            "WordNet pruning over this relation's own strings; the archive used "
-            "the union over all models' subjects, so use the release's "
-            "neighbor-pruning file for an exact replay",
+            "'wordnet' prunes against this model's rows only; the archive shared "
+            "one list per relation over all models' rows: compute it with "
+            "pruning.shared_wordnet_exclusions, or read the release's "
+            "neighbor-pruning file",
         ),
     ),
 }

@@ -25,8 +25,14 @@ Four ways to say which labels go, all returning an `Exclusions`:
 
 The WordNet rule is a port of the original implementation, with the same tie
 breaking, so on the same strings, labels and WordNet version it removes the
-same labels.  Which strings a relation has is the caller's business; see
-``docs/custom.md`` for how the paper chose them and where a rebuild can differ.
+same labels.
+
+Which strings a relation has decides the list.  `relation_strings` applies the
+paper's choice to the subject rows of one relation under one or more models,
+and `shared_wordnet_exclusions` runs the WordNet rule on them, so one list can
+be shared by every model's build of that relation.  On the public release's
+``relations/`` files it regenerates the published neighbor-pruning lists
+exactly (``examples/rebuild_exclusions.py``).
 """
 
 from __future__ import annotations
@@ -47,6 +53,8 @@ __all__ = [
     "PAPER_K",
     "literal_exclusions",
     "wordnet_exclusions",
+    "relation_strings",
+    "shared_wordnet_exclusions",
     "release_exclusions",
     "explicit_exclusions",
 ]
@@ -269,6 +277,109 @@ def wordnet_exclusions(
             "strings_sha256": _sha256_list(strs),
         },
         excluded=excluded,
+    )
+
+
+#: Which strings `relation_strings` takes; recorded in the rule it feeds.
+STRING_PROTOCOL = (
+    "every subject (demonstrations included) and the effective answer of every "
+    "fine-tuning or held-out row, united over all groups"
+)
+
+_ROLES = ("fine-tuning", "held-out", "demonstration")
+
+
+def _groups(groups) -> list:
+    if isinstance(groups, Mapping):
+        groups = list(groups.values())
+    elif isinstance(groups, (str, bytes)) or not isinstance(groups, Iterable):
+        raise PruningError("groups must be a list (or {model: rows} mapping) of row groups")
+    groups = list(groups)
+    if not groups:
+        raise PruningError("no row groups were given")
+    return groups
+
+
+def relation_strings(groups) -> list[str]:
+    """One relation's strings for neighbor pruning, shared by all its models.
+
+    `groups` holds one group per model (a list, or a ``{model: group}``
+    mapping).  A group is a list of subject rows, or anything with a
+    ``subjects`` attribute holding them (an `Experiment`, or a `generation.
+    Relation` read from a release file).  Each row needs ``subject``, ``role``
+    and its effective answer: ``answer`` next to ``pretrained_answer`` (the
+    layout of the release's ``relations/`` files and of ``Experiment.subjects``),
+    or ``effective_answer``.
+
+    The strings are every subject, demonstrations included, plus the effective
+    answer of every fine-tuning and held-out row, united over the groups.  An
+    answer that only a demonstration has is left out.  This is how the
+    published lists were made; `shared_wordnet_exclusions` applies the rule.
+    """
+    subjects: set[str] = set()
+    answers: set[str] = set()
+    for g, group in enumerate(_groups(groups)):
+        rows = getattr(group, "subjects", group)
+        if isinstance(rows, (str, bytes, Mapping)) or not isinstance(rows, Iterable):
+            raise PruningError(
+                f"group {g} is not a list of rows; wrap a single model's rows in a list")
+        n = 0
+        for i, row in enumerate(rows):
+            where = f"group {g} row {i}"
+            if not isinstance(row, Mapping):
+                raise PruningError(f"{where} is not a mapping: {row!r}")
+            if row.get("role") not in _ROLES:
+                raise PruningError(f"{where}: role {row.get('role')!r} is not one of {_ROLES}")
+            if row.get("effective_answer") not in (None, ""):
+                answer = row["effective_answer"]
+            elif "pretrained_answer" in row:
+                answer = row.get("answer")
+            else:
+                raise PruningError(
+                    f"{where} has no effective answer: give 'answer' with "
+                    f"'pretrained_answer' (release layout, Experiment.subjects) or "
+                    f"'effective_answer'.  A pretrained answer alone is not enough: "
+                    f"answers merged on a shared first token count once, by their "
+                    f"class name; build_experiment computes it.")
+            for what, value in (("subject", row.get("subject")), ("answer", answer)):
+                if not isinstance(value, str) or not value.strip():
+                    raise PruningError(f"{where}: blank or missing {what}")
+            subjects.add(row["subject"])
+            if row["role"] != "demonstration":
+                answers.add(answer)
+            n += 1
+        if not n:
+            raise PruningError(f"group {g} has no rows")
+    return sorted(subjects | answers)
+
+
+def shared_wordnet_exclusions(
+    labels: Iterable[str],
+    groups,
+    *,
+    k: int = PAPER_K,
+    wordnet=None,
+    rule_id: str | None = None,
+    nltk_data: str | None = None,
+    require_version: str | None = WORDNET_VERSION,
+) -> Exclusions:
+    """`wordnet_exclusions` over `relation_strings(groups)`: one list per relation.
+
+    Give every model's rows of the relation, and pass the result to each
+    model's ``build_experiment(..., exclusions=...)``, so all models lose the
+    same labels.  With the release's ``relations/<model>/<relation>.tsv`` rows
+    of all models, labels from ``label-sets/labels/<set>.txt`` and WordNet 3.0,
+    this is the published ``neighbor-pruning/<set>.tsv`` list of the relation,
+    label for label and reason for reason.
+    """
+    groups = _groups(groups)
+    strs = relation_strings(groups)
+    ex = wordnet_exclusions(labels, strs, k=k, wordnet=wordnet, rule_id=rule_id,
+                            nltk_data=nltk_data, require_version=require_version)
+    return Exclusions(
+        rule={**ex.rule, "strings": STRING_PROTOCOL, "n_groups": len(groups),
+              "n_strings": len(strs)},
+        excluded=ex.excluded,
     )
 
 

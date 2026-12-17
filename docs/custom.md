@@ -221,6 +221,46 @@ changes a relation's labels only if its unpruned draw hit a removed label.
 `metadata["generation"]["labels"]["exclusions"]` lists what was removed and
 why, and `draw_changed` says whether it mattered.
 
+### One list for several models
+
+`"wordnet"` prunes against the one experiment being built. The published
+experiments share one list per relation across all models instead, made from
+every model's rows. `pruning.shared_wordnet_exclusions` computes such a list;
+pass it to each model's build (`tokenizers` maps each model id to its pinned
+tokenizer):
+
+```python
+from relational_relabeling import pruning
+from relational_relabeling.generation import build_experiment, load_labels
+
+labels = load_labels("animal.txt")
+first = [build_experiment(relation, model=m, tokenizer=tok, labels=labels, exclusions=None)
+         for m, tok in tokenizers.items()]
+shared = pruning.shared_wordnet_exclusions(labels, first)
+final = [build_experiment(relation, model=m, tokenizer=tok, labels=labels, exclusions=shared)
+         for m, tok in tokenizers.items()]
+```
+
+The first pass only finds each model's roles and effective answers. Pruning
+acts after the split, so the second pass keeps the same subjects and roles and
+draws the labels from the pruned pool. Rows that already carry roles and
+effective answers, such as the release's `relations/<model>/<relation>.tsv`
+files, can be passed directly instead of experiments.
+
+The strings (`pruning.relation_strings`) are every subject of every model,
+demonstrations included, and the effective answer of every fine-tuning or
+held-out row. An answer that only a demonstration row has is left out; counting
+it would remove a few labels the published lists keep. Rows must give the
+effective answer (`answer` next to `pretrained_answer`), since answers merged
+on a shared first token count once, under their class name.
+
+`examples/rebuild_exclusions.py ARTIFACTS_V1` recomputes every published list
+this way from the release's `relations/` rows alone and compares the removed
+labels, matched strings, hypernym steps and kinds. All 980 lists match (14
+label sets by 70 relations, 1082 rows), with nltk 3.10.3 and WordNet 3.0.
+`tests/test_generation_pruning.py` runs the same check when
+`RELABEL_ARTIFACTS` and `RELABEL_WORDNET=1` are set.
+
 ## Tokenizers
 
 The tokenizer decides effective answers, the usable pool and the in-context
@@ -269,10 +309,11 @@ Different from the archive:
 - **No fold repair.** The archive could move held-out subjects back to
   fine-tuning until its cross-validation folds were feasible. That depends on
   the probes, not on the relation, and is not done here.
-- **WordNet strings.** `"wordnet"` prunes against this relation's own subjects
-  and effective answers under one tokenizer. The archive pruned against the
-  union over all models' subjects, so the same rule can remove a few labels
-  more or fewer. For an exact replay use `release_exclusions`.
+- **WordNet strings.** `"wordnet"` prunes against the strings of the one
+  model being built, so it can remove a few labels more or fewer than the
+  published list, which all models of a relation share. Compute the shared
+  list with `pruning.shared_wordnet_exclusions` over every model's rows (see
+  "One list for several models"), or read it with `release_exclusions`.
 
 ## Frozen rebuild of a published relation
 
@@ -343,8 +384,10 @@ The test needs the release and the cached tokenizers, so it is skipped unless
 says how to add cases.
 
 What this does not verify: the automatic split of fresh generation (it is not
-the archive's, see above), the `"wordnet"` rule on all relations (the published
-lists are used instead), and models or label sets outside the cases listed.
+the archive's, see above) and models or label sets outside the cases listed.
+The rebuild reads the published pruning lists; that the WordNet rule
+regenerates those lists is checked separately (see "One list for several
+models").
 
 ## The report
 
