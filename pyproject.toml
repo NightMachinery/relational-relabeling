@@ -20,6 +20,12 @@ dependencies = []
 [project.optional-dependencies]
 # Generating new experiments reads a tokenizer and, optionally, WordNet.
 generation = ["transformers>=4.40", "nltk>=3.8"]
+# Label pools from WordNet alone: leaves, first sense, deny list (pools.py).
+wordnet = ["nltk>=3.8"]
+# The full label-pool chain: frequency floor, tokenizer rules, embedding
+# cosine (rows read lazily, no torch) and the offset check. The published
+# pools were built with wordfreq 3.1.1 and WordNet 3.0; see docs/pools.md.
+wordnet-full = ["nltk>=3.8", "wordfreq>=3.1", "transformers>=4.40", "numpy>=1.24"]
 # The optional reference fine-tuning example (examples/finetune_reference.py).
 train = ["torch>=2.1", "transformers>=4.56"]
 test = ["pytest>=7"]

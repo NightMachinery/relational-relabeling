@@ -14,7 +14,9 @@ The core (`core`, `draws`, `artifacts`, `bundle`) needs only the standard
 library. `Relation` and `build_experiment` (new experiments from your own
 relation data and a tokenizer) live in `relational_relabeling.generation` and
 are imported on first use, so the optional ML dependencies they need are never
-loaded by a replay.
+loaded by a replay. `build_wordnet_pool` and `LabelPool` (label pools built
+from WordNet by fixed rules) live in `relational_relabeling.pools` and are
+lazy in the same way.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ _LAZY = {
     "save_bundle": "bundle",
     "Relation": "generation",
     "build_experiment": "generation",
+    "LabelPool": "pools",
+    "build_wordnet_pool": "pools",
 }
 
 __all__ = [
