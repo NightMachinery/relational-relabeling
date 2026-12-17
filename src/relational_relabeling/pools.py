@@ -491,9 +491,18 @@ class LabelPool:
         text = (p / LABELS_FILE).read_bytes().decode("utf-8")
         labels = tuple(x for x in text.splitlines() if x)
         report = json.loads((p / REPORT_FILE).read_bytes().decode("utf-8"))
+        if not isinstance(report, dict):
+            raise PoolError(f"{p}: {REPORT_FILE} is not a JSON object")
         pool = cls(labels, report)
-        if text != labels_text(labels) or report.get("labels_sha256") not in (None, pool.sha256):
+        digest, n = report.get("labels_sha256"), report.get("n_labels")
+        if not isinstance(digest, str) or not digest:
+            raise PoolError(f"{p}: {REPORT_FILE} records no labels_sha256")
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise PoolError(f"{p}: {REPORT_FILE} records no integer n_labels")
+        if text != labels_text(labels) or digest != pool.sha256:
             raise PoolError(f"{p}: labels.txt does not match the sha256 in {REPORT_FILE}")
+        if n != len(labels):
+            raise PoolError(f"{p}: labels.txt has {len(labels)} labels, {REPORT_FILE} says {n}")
         return pool
 
 
@@ -987,7 +996,8 @@ def build_wordnet_pool(
 
 def release_contexts(artifacts_root: str | os.PathLike, *,
                      model: str = PAPER_POOL_MODEL, per_template: int = 2,
-                     category_word: str | None = None) -> list[str]:
+                     category_word: str | None = None,
+                     allow_missing: bool = False) -> list[str]:
     """Offset-check prompts from the public data release.
 
     For every relation, every new-relation template (``fine-tuning`` and
@@ -996,7 +1006,12 @@ def release_contexts(artifacts_root: str | os.PathLike, *,
     the word ``animal`` in each template becomes that word, as in the paper's
     label-set comparison. The paper's own check filled the same templates with
     two training subjects each.
+
+    A relation with templates but no relation file for `model`, or with no
+    fine-tuning subject, raises `PoolError` unless ``allow_missing=True``.
     """
+    if not isinstance(per_template, int) or isinstance(per_template, bool) or per_template < 1:
+        raise PoolError(f"per_template must be a positive integer, got {per_template!r}")
     from . import artifacts
 
     root = artifacts.resolve_root(artifacts_root)
@@ -1011,16 +1026,22 @@ def release_contexts(artifacts_root: str | os.PathLike, *,
         raise PoolError(f"{rel_dir}: no relations for model {model!r}")
     out: list[str] = []
     word_rx = re.compile(r"\banimal\b")
+    missing = []
     for rel in sorted(templates):
         path = rel_dir / f"{rel}.tsv"
-        if not path.is_file():
+        subjects = [r["subject"] for r in artifacts.read_tsv(path)
+                    if r["role"] == "fine-tuning"] if path.is_file() else []
+        if not subjects:
+            missing.append(rel)
             continue
-        subjects = [r["subject"] for r in artifacts.read_tsv(path) if r["role"] == "fine-tuning"]
         for t in templates[rel]:
             if category_word is not None:
                 t = word_rx.sub(category_word, t)
             for s in subjects[:per_template]:
                 out.append(t.replace("{}", s, 1))
+    if missing and not allow_missing:
+        raise PoolError(f"{rel_dir}: no fine-tuning subjects for {len(missing)} relation(s) "
+                        f"with templates: {missing[:10]}; pass allow_missing=True to skip them")
     if not out:
         raise PoolError(f"{root}: no new-relation prompts found for {model!r}")
     return out

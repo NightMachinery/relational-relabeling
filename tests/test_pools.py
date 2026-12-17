@@ -348,14 +348,21 @@ class Offset(unittest.TestCase):
     def test_release_contexts(self):
         with tempfile.TemporaryDirectory() as d:
             root = toy.write_tree(Path(d))
-            ctx = P.release_contexts(root, model=toy.MAIN_MODEL, per_template=2)
+            # the toy tree has templates for other_rel but no relation file for it
+            with self.assertRaises(P.PoolError):
+                P.release_contexts(root, model=toy.MAIN_MODEL)
+            with self.assertRaises(P.PoolError):
+                P.release_contexts(root, model=toy.MAIN_MODEL, per_template=0, allow_missing=True)
+            ctx = P.release_contexts(root, model=toy.MAIN_MODEL, per_template=2, allow_missing=True)
+            self.assertEqual(len(ctx), 3 * 2)
             self.assertIn("In the story, each realm has a flag with one animal. "
                           "The flag of Arvenia shows the", ctx)
             self.assertTrue(all("{}" not in c for c in ctx))
-            sub = P.release_contexts(root, model=toy.MAIN_MODEL, category_word="act")
+            sub = P.release_contexts(root, model=toy.MAIN_MODEL, category_word="act",
+                                     allow_missing=True)
             self.assertTrue(any("with one act." in c for c in sub))
             with self.assertRaises(P.PoolError):
-                P.release_contexts(root, model="nobody/None")
+                P.release_contexts(root, model="nobody/None", allow_missing=True)
 
 
 @unittest.skipUnless(HAS_NUMPY, "numpy not installed")
@@ -407,6 +414,28 @@ class Cosine(unittest.TestCase):
                 P.EmbeddingRows.from_safetensors(d, tok("A"))
 
 
+@unittest.skipUnless(HAS_NUMPY, "numpy not installed")
+class PaperShape(unittest.TestCase):
+    """Every input the paper preset passes makes its stage run: none is skipped."""
+
+    def test_no_stage_skipped(self):
+        for rule, under in (("joint_first_token", None), ("single_token", "A")):
+            a, b = tok("A"), tok("B")
+            ids = {w: a[0](" " + w, add_special_tokens=False)["input_ids"][0] for w in FREQ}
+            vecs = {i: [float(k == n) for n in range(len(ids))] for k, i in enumerate(ids.values())}
+            with self.subTest(rule=rule):
+                pool = build(deny=["skunk"], zipf_floor=2.5, frequency=FREQ.__getitem__,
+                             tokenizers=[a, b], token_rule=rule, single_token_under=under,
+                             embeddings=P.EmbeddingRows.from_matrix(vecs, a), cosine_ceiling=0.5,
+                             contexts=["one the"], offset_tokenizers=[a])
+                self.assertEqual([s for s in pool.report["stages"] if s.get("skipped")], [])
+                self.assertEqual(pool.labels, ("cat", "poodle", "puppy"))
+        with self.assertRaises(P.PoolError):  # an empty offset tokenizer list is not a skip
+            build(tokenizers=[tok("A")], contexts=["one the"], offset_tokenizers=[])
+        with self.assertRaises(P.PoolError):
+            build(tokenizers=[], token_rule="joint_first_token")
+
+
 class Saving(unittest.TestCase):
     def test_create_only_round_trip(self):
         pool = build()
@@ -423,6 +452,23 @@ class Saving(unittest.TestCase):
             with self.assertRaises(P.PoolError):
                 P.LabelPool.load(out)
             self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["animal"])
+
+    def test_load_refuses_missing_or_wrong_digest_and_count(self):
+        pool = build()
+        cases = {"no digest": lambda r: r.pop("labels_sha256"),
+                 "null digest": lambda r: r.update(labels_sha256=None),
+                 "no count": lambda r: r.pop("n_labels"),
+                 "wrong count": lambda r: r.update(n_labels=len(pool) + 1),
+                 "bool count": lambda r: r.update(n_labels=True),
+                 "wrong digest": lambda r: r.update(labels_sha256="0" * 64)}
+        for name, change in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as d:
+                out = pool.save(Path(d) / "p")
+                report = json.loads((out / "pool.json").read_text())
+                change(report)
+                (out / "pool.json").write_text(json.dumps(report))
+                with self.assertRaises(P.PoolError):
+                    P.LabelPool.load(out)
 
     def test_summary_mentions_every_stage(self):
         text = "\n".join(build().summary_lines())

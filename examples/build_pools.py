@@ -19,10 +19,36 @@ Output directories are created, never overwritten.
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import sys
 from pathlib import Path
 
 from relational_relabeling import pools as P
+
+
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def check_category_name(name: str) -> str:
+    """A category is also a directory name under --out: one plain component.
+
+    Refuses absolute paths, separators, ``.``/``..`` and anything else that
+    could write outside OUT/<category>.
+    """
+    if (not isinstance(name, str) or name in (".", "..") or not _NAME_RE.match(name)
+            or ".." in name or os.path.isabs(name) or os.sep in name
+            or (os.altsep and os.altsep in name) or Path(name).name != name):
+        raise ValueError(f"unsafe category name {name!r}: use a single word such as "
+                         f"'animal' or 'noun.animal'")
+    return name
+
+
+def check_no_skipped_stage(pool) -> None:
+    """Paper mode runs every rule; a skipped stage means a missing input."""
+    skipped = [s["stage"] for s in pool.report["stages"] if s.get("skipped")]
+    if skipped:
+        raise RuntimeError(f"--paper pool skipped stage(s) {skipped}; refusing to save it")
 
 
 def _pinned(spec: str) -> tuple[str, str]:
@@ -71,6 +97,13 @@ def parse_args(argv):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    for name in args.categories:
+        try:
+            check_category_name(name)
+        except ValueError as exc:
+            sys.exit(str(exc))
+    if len(set(args.categories)) != len(args.categories):
+        sys.exit("each category may be given once")
     if args.expect_sha256 and len(args.categories) != 1:
         sys.exit("--expect-sha256 needs exactly one category")
     clash = [c for c in args.categories if (args.out / c).exists()]
@@ -128,6 +161,8 @@ def main(argv=None) -> int:
                       cosine_ceiling=args.cosine_ceiling, contexts=ctx,
                       offset_tokenizers=tokenizers(args.offset_tokenizer) or None)
         pool = P.build_wordnet_pool(category, nltk_data=args.nltk_data, **kw)
+        if args.paper:
+            check_no_skipped_stage(pool)
         out = pool.save(args.out / category)
         print("\n".join(pool.summary_lines()))
         print(f"wrote {out / P.LABELS_FILE} and {out / P.REPORT_FILE}")
