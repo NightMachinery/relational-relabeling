@@ -115,7 +115,7 @@ comparison (`act`, `artifact`, `attribute`, `cognition`, `communication`,
   floor 2.32 (the rarest name in an earlier hand-picked animal list), and a
   cosine ceiling of 0.446 on `openbmb/MiniCPM5-2B-Base`'s `lm_head`;
 - `animal`: the joint first-token rule over twelve tokenizers, then the
-  offset check under the ten models the paper trained;
+  offset check with the ten tokenizers in `PAPER_OFFSET_MODELS`;
 - the 13 category sets: one token under MiniCPM5, scanned in the same order
   (so all twelve tokenizers are still needed), then the offset check under
   MiniCPM5 with `animal` in the prompts replaced by the category word.
@@ -147,13 +147,26 @@ opt-in test `tests/test_pools_published.py` rebuilds all 14 sets and compares
 each with the release, name by name and by sha256; its docstring lists the
 environment variables it needs.
 
-Two details matter for exactness. The candidates are scanned in the order
-described under rule 6, so a pool depends on which tokenizers are listed,
-even ones that do not decide membership. And the offset check in the paper
-filled each template with two training subjects from its own built
-experiments; `release_contexts` fills it with the first two fine-tuning
-subjects of the release, which gives the same result because every new
-relation prompt ends in "the" and the failures depend only on that ending.
+The order in rule 6 depends on all twelve tokenizers, even when only one
+decides membership. For the offset check, `release_contexts` uses the first
+two fine-tuning subjects from the release for each template and substitutes
+the category word. The original scan used training prompts from the animal
+experiments. Both procedures produced identical label files for all 14
+published sets. For your own templates, supply representative prompts
+from the actual task.
+
+## From a pool to a relation
+
+The 179 animal names form a common vocabulary. Before assigning labels,
+remove names that would give away the answer for a particular relation.
+For example, the WordNet filter removes `bobcat` when the relation contains
+`Lynx`. See [neighbor pruning](custom.md#neighbor-pruning) for the single-model
+and shared procedures. To check all 980 published combinations of a relation
+and a label set, run the following from the toolkit checkout.
+
+```sh
+python examples/rebuild_exclusions.py active-inert-facts/artifacts_v1
+```
 
 ## New categories and other models
 

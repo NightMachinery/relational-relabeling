@@ -35,6 +35,25 @@ exp.relabel(seed=7).save("continents-seed7")
 The new directory contains training and evaluation records plus checksums.
 See [replay and export](docs/replay.md) or [fine-tune a model](docs/finetune.md).
 
+## Build labels from WordNet
+
+```sh
+python -m pip install '.[wordnet]'
+python -m nltk.downloader wordnet
+```
+
+```python
+from relational_relabeling import build_wordnet_pool
+
+pool = build_wordnet_pool("animal")
+pool.save("animals")  # creates animals/labels.txt and animals/pool.json
+```
+
+WordNet 3.0 gives 1,422 candidate names here. The paper's [additional filters](docs/pools.md)
+leave 179. Pass `pool.labels` to [build a new experiment](docs/custom.md) and
+use [WordNet pruning](docs/custom.md#neighbor-pruning) to exclude labels too close
+to its subjects or answers.
+
 ## Citation
 
 ```bibtex
